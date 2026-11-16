@@ -58,6 +58,13 @@
   .exlist li.exphase{border-top:none;padding:12px 0 2px;font-size:11px;font-weight:600;color:var(--ink-mute);
     text-transform:uppercase;letter-spacing:.05em;}
   .exlist li.exphase + li{border-top:none;}
+  .exlist li.exgroup{padding:8px 0 4px;font-size:11.5px;color:var(--accent);font-weight:600;}
+  .exlist li.exgroup + li{border-top:none;}
+  .exlist li.ingroup{border-top:none;border-left:3px solid var(--accent-soft);padding-left:10px;}
+  .ordertoggle{display:flex;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:3px;margin-bottom:.8rem;}
+  .ordertoggle button{flex:1;border:none;background:transparent;color:var(--ink-soft);font-size:13.5px;font-weight:600;
+    padding:8px 10px;border-radius:9px;cursor:pointer;}
+  .ordertoggle button.active{background:var(--card);color:var(--accent-ink);box-shadow:0 1px 2px rgba(0,0,0,.12);}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:12px;
     font-size:15px;font-weight:600;padding:13px 18px;cursor:pointer;width:100%;}
   .btn-primary{background:var(--accent);color:var(--on-accent);}
@@ -368,14 +375,14 @@ var BLOCKS = [
     {key:'breathing_bracing', sets:1, work:40, rest:5},
     {key:'deadbug', sets:2, reps:10, rest:5},
     {key:'birddog', sets:2, reps:8, rest:5}
-  ]},
+  ], alt:[['catcamel'],['breathing_bracing'],['deadbug','birddog']]},
   {phase:'Glúteo y pierna', list:[
     {key:'band_walk', sets:2, reps:10, rest:5},
     {key:'glute_bridge_bipodal', sets:2, reps:12, rest:5},
     {key:'glute_bridge_unilateral', sets:2, reps:8, rest:5},
     {key:'split_squat', sets:2, reps:8, rest:5},
     {key:'step_up', sets:2, reps:8, rest:5}
-  ]},
+  ], alt:[['band_walk','glute_bridge_bipodal'],['split_squat','glute_bridge_unilateral','step_up']]},
   {phase:'Anti-rotación con goma', list:[
     {key:'pallof_band', sets:2, reps:10, rest:5},
     {key:'pallof', sets:2, work:30, rest:5},
@@ -383,12 +390,12 @@ var BLOCKS = [
     {key:'chop_band', sets:2, reps:10, rest:5},
     {key:'lift_band', sets:2, reps:10, rest:5},
     {key:'lateral_flex_band', sets:2, work:30, rest:5}
-  ]},
+  ], alt:[['pallof_band','row_antirot_band','pallof'],['chop_band'],['lift_band','lateral_flex_band']]},
   {phase:'Planchas', list:[
     {key:'plank_front', sets:2, work:30, rest:5},
     {key:'side_plank_foot', sets:2, work:40, rest:5},
     {key:'plank_shoulder_tap', sets:2, reps:8, rest:5}
-  ]},
+  ], alt:[['plank_front','side_plank_foot','plank_shoulder_tap']]},
   {phase:'Vuelta a la calma', list:[
     {key:'glute_stretch_supine', sets:1, work:60, rest:5},
     {key:'hip_flexor_stretch', sets:1, work:60, rest:5},
@@ -402,27 +409,55 @@ function fmtTime(sec){
   return m + ':' + (s<10?'0':'') + s;
 }
 
+// 'series': todas las series de un ejercicio seguidas. 'alterna': se alternan los ejercicios de cada grupo (block.alt).
+var orderMode = 'series';
+try{ if(localStorage.getItem('core_order_mode')==='alterna') orderMode = 'alterna'; }catch(e){}
+
+// Grupos de ejercicios de un bloque: en modo 'series' cada ejercicio va solo.
+function blockGroups(block, mode){
+  if(mode!=='alterna' || !block.alt) return block.list.map(function(ex){ return [ex]; });
+  return block.alt.map(function(keys){
+    return keys.map(function(k){ return block.list.filter(function(ex){ return ex.key===k; })[0]; });
+  });
+}
+
 function renderSessionCard(){
   var el = document.getElementById('sessionCard');
   var rows = BLOCKS.map(function(block){
-    return '<li class="exphase">'+block.phase+'</li>' + block.list.map(exRow).join('');
+    return '<li class="exphase">'+block.phase+'</li>' + blockGroups(block, orderMode).map(function(group){
+      if(group.length===1) return exRow(group[0]);
+      var rounds = Math.max.apply(null, group.map(function(ex){ return ex.sets; }));
+      return '<li class="exgroup">Alternar · '+rounds+' vueltas</li>' +
+        group.map(function(ex){ return exRow(ex, true); }).join('');
+    }).join('');
   }).join('');
 
   el.innerHTML =
     '<div class="card">'+
+      '<div class="ordertoggle" role="group" aria-label="Orden de los ejercicios">'+
+        '<button type="button" data-order="series"'+(orderMode==='series'?' class="active"':'')+'>Por series</button>'+
+        '<button type="button" data-order="alterna"'+(orderMode==='alterna'?' class="active"':'')+'>Alternando</button>'+
+      '</div>'+
       '<button class="btn btn-primary" id="startBtn">Empezar entrenamiento</button>'+
       '<ul class="exlist">'+rows+'</ul>'+
     '</div>';
 
+  Array.prototype.forEach.call(el.querySelectorAll('[data-order]'), function(btn){
+    btn.addEventListener('click', function(){
+      orderMode = btn.getAttribute('data-order');
+      try{ localStorage.setItem('core_order_mode', orderMode); }catch(e){}
+      renderSessionCard();
+    });
+  });
   document.getElementById('startBtn').addEventListener('click', function(){ startWorkout(BLOCKS, 'el entrenamiento'); });
 }
 
-function exRow(ex){
+function exRow(ex, inGroup){
   var lib = EXLIB[ex.key];
   var meta = ex.work!==undefined
     ? (ex.sets + ' x ' + ex.work + ' s')
     : (ex.sets + ' x ' + ex.reps + ' reps' + (lib.unilateral ? '/lado' : ''));
-  return '<li><span class="exname" data-key="'+ex.key+'">'+lib.name+'</span><span class="exmeta">'+meta+'</span></li>';
+  return '<li'+(inGroup?' class="ingroup"':'')+'><span class="exname" data-key="'+ex.key+'">'+lib.name+'</span><span class="exmeta">'+meta+'</span></li>';
 }
 
 function openInfo(key){
@@ -907,22 +942,27 @@ function stopMusicWatch(){
 
 var runnerState = null;
 
-function buildQueue(blocks){
+// Dentro de cada grupo se hace una serie de cada ejercicio por vuelta; con grupos de uno
+// equivale a hacer todas las series de un ejercicio seguidas.
+function buildQueue(blocks, mode){
   var queue = [];
   blocks.forEach(function(block){
-    block.list.forEach(function(ex){
-      var isReps = ex.reps!==undefined;
-      for(var s=1; s<=ex.sets; s++){
-        var step = {phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'work', unilateral:!!EXLIB[ex.key].unilateral};
-        if(isReps){ step.mode='reps'; step.target=ex.reps; } else { step.mode='time'; step.duration=ex.work; }
-        queue.push(step);
-        var isLastOfAll = (block===blocks[blocks.length-1]) && (ex===block.list[block.list.length-1]) && (s===ex.sets);
-        if(ex.rest>0 && !isLastOfAll){
-          queue.push({phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'rest', mode:'time', duration:ex.rest});
-        }
+    blockGroups(block, mode).forEach(function(group){
+      var rounds = Math.max.apply(null, group.map(function(ex){ return ex.sets; }));
+      for(var s=1; s<=rounds; s++){
+        group.forEach(function(ex){
+          if(s > ex.sets) return;
+          var step = {phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'work', unilateral:!!EXLIB[ex.key].unilateral};
+          if(ex.reps!==undefined){ step.mode='reps'; step.target=ex.reps; } else { step.mode='time'; step.duration=ex.work; }
+          queue.push(step);
+          if(ex.rest>0){
+            queue.push({phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'rest', mode:'time', duration:ex.rest});
+          }
+        });
       }
     });
   });
+  if(queue.length && queue[queue.length-1].kind==='rest') queue.pop();
   return queue;
 }
 
@@ -934,7 +974,7 @@ function nextWorkLabel(queue, fromIdx){
 }
 
 function startWorkout(blocks, title){
-  launchRunner(buildQueue(blocks), title);
+  launchRunner(buildQueue(blocks, orderMode), title);
 }
 
 function launchRunner(queue, title){
