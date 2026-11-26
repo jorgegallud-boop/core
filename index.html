@@ -478,17 +478,30 @@ document.addEventListener('click', function(e){
 
 var soundOn = true;
 
+// Safari (iOS 17+): los sonidos de la web son avisos cortos que suenan por encima de la música
+// y la bajan un momento, en vez de cortar Spotify.
+try{ if(navigator.audioSession) navigator.audioSession.type = 'transient'; }catch(e){}
+
 var audioCtx = null;
+var audioIdleTimer = null;
 function ensureAudio(){
   try{
     if(!audioCtx){ var Ctx = window.AudioContext || window.webkitAudioContext; if(Ctx){ audioCtx = new Ctx(); } }
     if(audioCtx && audioCtx.state==='suspended'){ audioCtx.resume(); }
   }catch(e){}
 }
+// Con el audio de la web "abierto", iOS mantendría la música bajada: se suelta tras cada pitido.
+function releaseAudioSoon(){
+  if(audioIdleTimer) clearTimeout(audioIdleTimer);
+  audioIdleTimer = setTimeout(function(){
+    try{ if(audioCtx && audioCtx.state==='running') audioCtx.suspend(); }catch(e){}
+  }, 1500);
+}
 function beep(freq, dur, vol){
   if(!soundOn) return;
   try{
     ensureAudio();
+    releaseAudioSoon();
     var o = audioCtx.createOscillator();
     var g = audioCtx.createGain();
     o.frequency.value = freq; o.type='sine';
@@ -542,13 +555,15 @@ function speak(text, fresh){
   try{
     var synth = window.speechSynthesis;
     if(!synth) return;
+    // Si hay que bajar la música, se le da un momento a Spotify antes de empezar a hablar.
+    var delay = duckMusic() ? 350 : 0;
     if(fresh && (synth.speaking || synth.pending)){
       synth.cancel();
       // Hablar justo después de cancel() a veces se pierde: se deja un respiro.
-      setTimeout(function(){ synth.speak(makeUtterance(text)); }, 80);
-    } else {
-      synth.speak(makeUtterance(text));
+      delay = Math.max(delay, 80);
     }
+    if(delay) setTimeout(function(){ synth.speak(makeUtterance(text)); }, delay);
+    else synth.speak(makeUtterance(text));
   }catch(e){}
 }
 // En iOS la voz solo funciona si la primera frase se lanza dentro del toque del usuario.
@@ -563,14 +578,55 @@ function unlockSpeech(){
 function stopSpeech(){
   try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
 }
-// Si la voz ha interrumpido a Spotify (pasa en iPhone), se comprueba al terminar de hablar.
+function isSpeaking(){
+  try{ return !!(window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)); }catch(e){ return false; }
+}
+// Al terminar de hablar se sube otra vez la música y, si la voz la hubiera cortado, se vuelve a poner.
 var speechEndTimer = null;
 function onSpeechEnd(){
   if(speechEndTimer) clearTimeout(speechEndTimer);
   speechEndTimer = setTimeout(function(){
-    try{ if(window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) return; }catch(e){}
+    if(isSpeaking()) return;
+    unduckMusic();
     ensureMusicPlaying();
   }, 700);
+}
+
+// Bajar el volumen de Spotify mientras habla la app. Solo funciona en dispositivos que dejan
+// cambiar el volumen desde fuera (ordenador, altavoces, Android); en iPhone Spotify no lo
+// permite y de eso se encarga el sistema (audioSession 'transient').
+var duck = { supported:false, saved:null, active:false, safety:null };
+var DUCK_FACTOR = 0.3;
+function noteSpotifyDevice(dev){
+  if(!dev) return;
+  duck.supported = !!dev.supports_volume;
+  if(!duck.active && typeof dev.volume_percent==='number' && dev.volume_percent>0) duck.saved = dev.volume_percent;
+}
+function setSpotifyVolume(v){
+  var path = '/me/player/volume?volume_percent='+v + (spotifyDeviceId ? ('&device_id='+encodeURIComponent(spotifyDeviceId)) : '');
+  return spotifyApi('PUT', path).then(function(r){
+    if(r && r.status===403) duck.supported = false;
+  }).catch(function(){});
+}
+function duckMusic(){
+  if(musicMode!=='active' || !musicWanted || !duck.supported || duck.saved===null) return false;
+  if(duck.safety) clearTimeout(duck.safety);
+  duck.safety = setTimeout(duckSafetyCheck, 10000);
+  if(duck.active) return false;
+  duck.active = true;
+  setSpotifyVolume(Math.max(1, Math.round(duck.saved*DUCK_FACTOR)));
+  return true;
+}
+// Por si el navegador no avisa de que la voz ha terminado: la música no se queda baja.
+function duckSafetyCheck(){
+  if(isSpeaking()){ duck.safety = setTimeout(duckSafetyCheck, 2000); return; }
+  unduckMusic();
+}
+function unduckMusic(){
+  if(duck.safety){ clearTimeout(duck.safety); duck.safety = null; }
+  if(!duck.active) return;
+  duck.active = false;
+  if(duck.saved!==null) setSpotifyVolume(duck.saved);
 }
 
 var musicMode = 'none'; // 'none' | 'config' | 'active'
@@ -771,16 +827,13 @@ function spotifyPlayContext(uri, stillWanted){
     }
     var deviceId = pickSpotifyDeviceId(result.devices);
     spotifyDeviceId = deviceId;
+    noteSpotifyDevice(result.devices.filter(function(d){ return d.id===deviceId; })[0]);
     if(!deviceId) return { status:404, ok:false, _stage:'nodevice' };
     return spotifyApi('PUT','/me/player/shuffle?state=true&device_id='+encodeURIComponent(deviceId)).catch(function(){}).then(function(){
       if(stillWanted && !stillWanted()) return null;
       return spotifyApi('PUT','/me/player/play?device_id='+encodeURIComponent(deviceId), { context_uri: uri });
     });
   });
-}
-function spotifyPause(){
-  var path = '/me/player/pause' + (spotifyDeviceId ? ('?device_id='+encodeURIComponent(spotifyDeviceId)) : '');
-  return spotifyApi('PUT', path).catch(function(){});
 }
 function spotifyResume(){
   var path = '/me/player/play' + (spotifyDeviceId ? ('?device_id='+encodeURIComponent(spotifyDeviceId)) : '');
@@ -885,7 +938,9 @@ function reportSpotifyPlaybackResult(r){
   }
 }
 
-// musicWanted: la rutina está en marcha y la música debería estar sonando.
+// La música no se para nunca desde la app: suena toda la rutina (también en pausa) y sigue
+// al terminar o salir. Mientras habla la app solo se baja el volumen.
+// musicWanted: la rutina está abierta y la música debería estar sonando.
 var musicWanted = false;
 var musicWatchHandle = null;
 var musicCheckBusy = false;
@@ -894,28 +949,14 @@ function startMusic(){
   if(musicMode!=='active' || !spotifyActiveUri) return Promise.resolve();
   musicWanted = true;
   return spotifyPlayContext(spotifyActiveUri, function(){ return musicWanted; }).then(function(r){
-    // Si se ha salido o pausado mientras Spotify respondía, no se deja sonando.
-    if(!musicWanted && r && r.ok) spotifyPause();
     reportSpotifyPlaybackResult(r);
   }).catch(function(){ setSpotifyRunnerNote('🎵 No se pudo conectar con Spotify.'); });
 }
-function resumeMusic(){
-  if(musicMode!=='active') return;
-  musicWanted = true;
-  spotifyResume().then(function(r){
-    // El móvil puede haber dejado de figurar como dispositivo durante la pausa.
-    if(r && r.status===404) return startMusic();
-    reportSpotifyPlaybackResult(r);
-  }).catch(function(){ setSpotifyRunnerNote('🎵 No se pudo conectar con Spotify.'); });
-}
-function pauseMusic(){
-  musicWanted = false;
-  if(musicMode==='active') spotifyPause();
-}
-function stopMusic(){
+// Se deja de vigilar la música (sin pararla) y se devuelve el volumen si estaba bajado.
+function releaseMusic(){
+  unduckMusic();
   musicWanted = false;
   stopMusicWatch();
-  if(musicMode==='active') spotifyPause();
 }
 
 // Si algo ha cortado la música (la voz en iPhone, una notificación...), se vuelve a poner.
@@ -927,7 +968,7 @@ function ensureMusicPlaying(){
     return r.ok ? r.json() : undefined;
   }).then(function(state){
     if(!musicWanted || state===undefined || (state && state.is_playing)) return;
-    if(state && state.device && state.device.id) spotifyDeviceId = state.device.id;
+    if(state && state.device && state.device.id){ spotifyDeviceId = state.device.id; noteSpotifyDevice(state.device); }
     return state ? spotifyResume() : startMusic();
   }).catch(function(){}).then(function(){ musicCheckBusy = false; });
 }
@@ -1100,13 +1141,12 @@ function pauseTimer(){
     if(tickHandle) clearTimeout(tickHandle);
   }
   stopSpeech();
-  pauseMusic();
   document.getElementById('btnPause').innerHTML = '&#9654;';
 }
 
 function togglePause(){
   if(!runnerState) return;
-  if(runnerState.running) pauseTimer(); else { resumeTimer(); resumeMusic(); }
+  if(runnerState.running) pauseTimer(); else resumeTimer();
 }
 
 function tick(){
@@ -1177,11 +1217,11 @@ function goStep(dir){
 
 function finishWorkout(){
   if(tickHandle) clearTimeout(tickHandle);
-  // La música sigue sonando en la pantalla final, pero ya no se vuelve a forzar.
-  musicWanted = false;
-  stopMusicWatch();
   beepFinish(); vibrate([120,80,120,80,200]);
   speak('Sesión completada. Buen trabajo.', true);
+  // La música sigue sonando, pero ya no se vuelve a forzar (el volumen se recupera al acabar la frase).
+  musicWanted = false;
+  stopMusicWatch();
   var body = document.getElementById('runnerBody');
   body.innerHTML =
     '<div class="donecard">'+
@@ -1198,7 +1238,7 @@ function finishWorkout(){
 function exitRunner(){
   if(tickHandle) clearTimeout(tickHandle);
   stopSpeech();
-  stopMusic();
+  releaseMusic();
   runnerState = null;
   document.getElementById('runner').classList.remove('show');
   document.body.style.overflow='';
