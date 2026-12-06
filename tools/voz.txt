@@ -1,0 +1,59 @@
+empieza|Empieza el entrenamiento.
+fin|Sesión completada. Buen trabajo.
+descanso|Descanso.
+quedan_20|Quedan 20 segundos.
+quedan_10|Quedan 10 segundos.
+serie_2|Serie 2.
+serie_3|Serie 3.
+reps_6|6 repeticiones.
+reps_8|8 repeticiones.
+reps_10|10 repeticiones.
+reps_12|12 repeticiones.
+reps_15|15 repeticiones.
+reps_6_lado|6 repeticiones por lado.
+reps_8_lado|8 repeticiones por lado.
+reps_10_lado|10 repeticiones por lado.
+reps_12_lado|12 repeticiones por lado.
+reps_15_lado|15 repeticiones por lado.
+name_catcamel|Cat-camel.
+brief_catcamel|Alterna arquear y redondear la espalda, muy despacio.
+name_breathing_bracing|Respiración y bracing.
+brief_breathing_bracing|Lleva el aire a las costillas y aprieta el abdomen al espirar.
+name_deadbug|Dead bug.
+brief_deadbug|Baja brazo y pierna contrarios sin despegar la lumbar del suelo.
+name_birddog|Bird-dog.
+brief_birddog|Extiende brazo y pierna contrarios sin rotar cadera ni hombros.
+name_band_walk|Paso lateral con miniband, cangrejo.
+brief_band_walk|Pasos laterales cortos contra la goma, sin que las rodillas se junten.
+name_glute_bridge_bipodal|Puente de glúteo bipodal en banco, con peso.
+brief_glute_bridge_bipodal|Espalda en el banco y peso en la pelvis: sube la cadera apretando el glúteo, sin arquear la lumbar.
+name_glute_bridge_unilateral|Puente de glúteo unipodal.
+brief_glute_bridge_unilateral|Con la cadera elevada, extiende una pierna sin que caiga el lado libre.
+name_split_squat|Zancada estática.
+brief_split_squat|Baja la rodilla de atrás hacia el suelo en vertical, con el tronco erguido, y sube con la pierna de delante.
+name_step_up|Subida al cajón, con bajada controlada.
+brief_step_up|Sube con una pierna sin impulsarte y baja muy despacio, unos 3 segundos.
+name_pallof_band|Pallof press con goma.
+brief_pallof_band|Extiende los brazos hacia delante sin dejar que el tronco rote hacia la goma.
+name_pallof|Pallof isométrico con goma.
+brief_pallof|Brazos extendidos y quietos: aguanta sin dejar que la goma te gire.
+name_row_antirot_band|Remo anti-rotación con goma.
+brief_row_antirot_band|Tira de la goma hacia las costillas sin que el tronco rote.
+name_chop_band|Leñador con goma, con la rodilla apoyada.
+brief_chop_band|De rodillas, lleva la goma desde arriba hasta la cadera contraria sin rotar el tronco.
+name_lift_band|Leñador inverso con goma, con la rodilla apoyada.
+brief_lift_band|De rodillas, sube la goma desde la cadera hasta el hombro contrario sin rotar ni arquear.
+name_lateral_flex_band|Anti-flexión lateral con goma.
+brief_lateral_flex_band|Impide que la goma incline el tronco hacia un lado; mantente vertical.
+name_plank_front|Plancha frontal.
+brief_plank_front|Mantén el cuerpo en línea recta, apoyado en antebrazos y pies.
+name_side_plank_foot|Plancha lateral, con apoyo en pie.
+brief_side_plank_foot|De lado, con piernas estiradas, eleva la cadera en línea recta.
+name_plank_shoulder_tap|Plancha con toques de hombro.
+brief_plank_shoulder_tap|En plancha, toca el hombro contrario sin mover la cadera.
+name_glute_stretch_supine|Estiramiento de glúteo tumbado, figura 4.
+brief_glute_stretch_supine|Tobillo sobre la rodilla contraria y estira el glúteo, con la lumbar apoyada.
+name_hip_flexor_stretch|Estiramiento flexor de cadera.
+brief_hip_flexor_stretch|En apoyo de rodilla, empuja la cadera hacia delante.
+name_breathing_cooldown|Respiración diafragmática.
+brief_breathing_cooldown|Respira lento y profundo, soltando la tensión.

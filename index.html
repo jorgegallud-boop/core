@@ -461,30 +461,23 @@ document.addEventListener('click', function(e){
 
 var soundOn = true;
 
-// Safari (iOS 17+): los sonidos de la web son avisos cortos que suenan por encima de la música
-// que tengas puesta en otra app y la bajan un momento, en vez de cortarla.
-try{ if(navigator.audioSession) navigator.audioSession.type = 'transient'; }catch(e){}
+// Safari (iOS 17+): el audio de la web se mezcla con la música de otras apps (Spotify...)
+// en vez de pararla. Por eso la voz son grabaciones que suenan por Web Audio: la voz del
+// sistema (speechSynthesis) sí corta la música en iPhone. Contrapartida: con el iPhone en
+// silencio no se oyen ni la voz ni los pitidos.
+try{ if(navigator.audioSession) navigator.audioSession.type = 'ambient'; }catch(e){}
 
 var audioCtx = null;
-var audioIdleTimer = null;
 function ensureAudio(){
   try{
     if(!audioCtx){ var Ctx = window.AudioContext || window.webkitAudioContext; if(Ctx){ audioCtx = new Ctx(); } }
     if(audioCtx && audioCtx.state==='suspended'){ audioCtx.resume(); }
   }catch(e){}
 }
-// Con el audio de la web "abierto", iOS mantendría la música bajada: se suelta tras cada pitido.
-function releaseAudioSoon(){
-  if(audioIdleTimer) clearTimeout(audioIdleTimer);
-  audioIdleTimer = setTimeout(function(){
-    try{ if(audioCtx && audioCtx.state==='running') audioCtx.suspend(); }catch(e){}
-  }, 1500);
-}
 function beep(freq, dur, vol){
   if(!soundOn) return;
   try{
     ensureAudio();
-    releaseAudioSoon();
     var o = audioCtx.createOscillator();
     var g = audioCtx.createGain();
     o.frequency.value = freq; o.type='sine';
@@ -531,8 +524,8 @@ function makeUtterance(text){
   u.volume = 1;
   return u;
 }
-// fresh: descarta las frases pendientes para que la voz no vaya por detrás de la pantalla.
-function speak(text, fresh){
+// Voz del sistema: solo de reserva, si falta alguna grabación (en iPhone corta la música).
+function speakSystem(text, fresh){
   if(!soundOn) return;
   try{
     var synth = window.speechSynthesis;
@@ -545,6 +538,78 @@ function speak(text, fresh){
       synth.speak(makeUtterance(text));
     }
   }catch(e){}
+}
+// Voz grabada (carpeta voz/, generada con tools/generar_voz.ps1 a partir de tools/voz.txt).
+// Cada frase es una lista de grabaciones que suenan seguidas.
+var VOICE_DIR = 'voz/';
+var voiceBuffers = {};   // id -> AudioBuffer, o null si no existe o no se pudo leer
+var voiceLoads = {};     // id -> promesa de carga
+var voiceSources = [];
+var voiceToken = 0;
+var voiceEndTime = 0;    // en tiempo de audioCtx: cuándo acaba lo que está sonando
+
+function loadClip(id){
+  if(voiceLoads[id]) return voiceLoads[id];
+  voiceLoads[id] = fetch(VOICE_DIR+id+'.m4a').then(function(r){
+    if(!r.ok) throw new Error('missing');
+    return r.arrayBuffer();
+  }).then(function(data){
+    // Forma con callbacks: la de promesa no existe en Safari antiguo.
+    return new Promise(function(resolve, reject){ audioCtx.decodeAudioData(data, resolve, reject); });
+  }).then(function(buf){ voiceBuffers[id] = buf; }, function(){ voiceBuffers[id] = null; });
+  return voiceLoads[id];
+}
+function preloadVoice(queue){
+  if(!audioCtx) return;
+  var ids = ['empieza','fin','descanso','quedan_20','quedan_10'];
+  queue.forEach(function(step){
+    if(step.kind!=='work') return;
+    ids.push('name_'+step.key, 'brief_'+step.key);
+    if(step.setIndex>1) ids.push('serie_'+step.setIndex);
+    if(step.mode==='reps') ids.push(repsClipId(step));
+  });
+  ids.forEach(loadClip);
+}
+function repsClipId(step){ return 'reps_'+step.target+(step.unilateral?'_lado':''); }
+
+// fresh: corta lo que esté sonando para que la voz no vaya por detrás de la pantalla;
+// si no, la frase se pone a la cola.
+// leadIn: segundos de espera mínima antes de empezar (p. ej. para no pisar un pitido).
+function say(ids, fallbackText, fresh, leadIn){
+  if(!soundOn) return;
+  if(fresh) stopVoice();
+  var token = voiceToken;
+  var startAt = audioCtx ? audioCtx.currentTime + (leadIn || 0.05) : 0;
+  if(!audioCtx){ speakSystem(fallbackText, fresh); return; }
+  Promise.all(ids.map(loadClip)).then(function(){
+    if(token!==voiceToken) return;
+    var ok = ids.every(function(id){ return voiceBuffers[id]; });
+    if(!ok){ speakSystem(fallbackText, fresh); return; }
+    playClips(ids, startAt);
+  });
+}
+function playClips(ids, startAt){
+  try{
+    ensureAudio();
+    var t = Math.max(audioCtx.currentTime + 0.05, startAt || 0, voiceEndTime);
+    ids.forEach(function(id){
+      var src = audioCtx.createBufferSource();
+      src.buffer = voiceBuffers[id];
+      src.connect(audioCtx.destination);
+      src.start(t);
+      voiceSources.push(src);
+      src.onended = function(){ var i = voiceSources.indexOf(src); if(i>=0) voiceSources.splice(i,1); };
+      t += voiceBuffers[id].duration + 0.12;
+    });
+    voiceEndTime = t;
+  }catch(e){}
+}
+function stopVoice(){
+  voiceToken++;
+  voiceSources.forEach(function(s){ try{ s.stop(); }catch(e){} });
+  voiceSources = [];
+  voiceEndTime = 0;
+  stopSpeech();
 }
 function stopSpeech(){
   try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
@@ -596,10 +661,11 @@ function launchRunner(queue, title){
   document.body.style.overflow='hidden';
   // El audio y la primera frase tienen que lanzarse dentro del toque en "Empezar" para que iOS deje sonar.
   ensureAudio();
-  stopSpeech();
+  stopVoice();
+  preloadVoice(queue);
   renderRunnerControls();
   renderRunnerStep(false);
-  announceStep('Empieza '+title+'. ');
+  announceStep(true);
   resumeTimer();
 }
 
@@ -635,21 +701,26 @@ function renderRunnerStep(justEntered){
   updateProgress();
   runnerState.announcedMarks = {};
   runnerState.lastBeepSec = null;
-  if(justEntered) announceStep('');
+  if(justEntered) announceStep(false);
 }
 
-function announceStep(prefix){
+function announceStep(withStart){
   var step = currentStep();
   var lib = EXLIB[step.key];
+  var ids = withStart ? ['empieza'] : [];
+  var text = withStart ? 'Empieza el entrenamiento. ' : '';
   if(step.kind!=='rest'){
     beepWorkStart(); vibrate([120]);
-    var repsNote = step.mode==='reps' ? (' '+step.target+' repeticiones'+(step.unilateral?' por lado':'')+'.') : '';
-    if(step.setIndex===1){ speak(prefix+lib.name+'.'+repsNote+' '+(lib.brief||lib.cue), true); }
-    else { speak(prefix+'Serie '+step.setIndex+'. '+lib.name+'.'+repsNote, true); }
+    if(step.setIndex>1){ ids.push('serie_'+step.setIndex); text += 'Serie '+step.setIndex+'. '; }
+    ids.push('name_'+step.key); text += lib.name+'.';
+    if(step.mode==='reps'){ ids.push(repsClipId(step)); text += ' '+step.target+' repeticiones'+(step.unilateral?' por lado':'')+'.'; }
+    if(step.setIndex===1){ ids.push('brief_'+step.key); text += ' '+(lib.brief||lib.cue); }
   } else {
     beepRestStart(); vibrate([60]);
-    speak(prefix+'Descanso.', true);
+    ids.push('descanso'); text += 'Descanso.';
   }
+  // La voz entra cuando acaba el pitido.
+  say(ids, text, true, 0.35);
 }
 
 function updateProgress(){
@@ -688,7 +759,7 @@ function pauseTimer(){
     runnerState.remainingMs = Math.max(0, runnerState.endTime - Date.now());
     if(tickHandle) clearTimeout(tickHandle);
   }
-  stopSpeech();
+  stopVoice();
   document.getElementById('btnPause').innerHTML = '&#9654;';
 }
 
@@ -713,7 +784,7 @@ function tick(){
   timeAnnouncementMarks(step.duration).forEach(function(mark){
     if(!runnerState.announcedMarks[mark] && remSec <= mark){
       runnerState.announcedMarks[mark] = true;
-      speak('Quedan '+mark+' segundos.');
+      say(['quedan_'+mark], 'Quedan '+mark+' segundos.', false);
     }
   });
   // Un pitido por segundo en los 3 últimos (antes sonaba en cada refresco, unas 12 veces).
@@ -748,7 +819,7 @@ function advanceStep(){
 
 function goStep(dir){
   if(!runnerState) return;
-  stopSpeech();
+  stopVoice();
   var newIdx = runnerState.index + dir;
   if(newIdx < 0) newIdx = 0;
   if(newIdx > runnerState.queue.length-1) { finishWorkout(); return; }
@@ -766,7 +837,7 @@ function goStep(dir){
 function finishWorkout(){
   if(tickHandle) clearTimeout(tickHandle);
   beepFinish(); vibrate([120,80,120,80,200]);
-  speak('Sesión completada. Buen trabajo.', true);
+  say(['fin'], 'Sesión completada. Buen trabajo.', true, 0.5);
   var body = document.getElementById('runnerBody');
   body.innerHTML =
     '<div class="donecard">'+
@@ -782,7 +853,7 @@ function finishWorkout(){
 
 function exitRunner(){
   if(tickHandle) clearTimeout(tickHandle);
-  stopSpeech();
+  stopVoice();
   runnerState = null;
   document.getElementById('runner').classList.remove('show');
   document.body.style.overflow='';
