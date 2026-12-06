@@ -33,21 +33,6 @@
     padding-bottom:3rem;
   }
   .wrap{max-width:640px;margin:0 auto;padding:1.1rem 1rem 2rem;}
-  .musiccard{background:var(--card);border:1px solid var(--line);
-    border-radius:12px;padding:9px 12px;margin-bottom:.8rem;}
-  .musicrow{display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap;}
-  .musiclabel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-size:13px;}
-  .musicrow input[type=text]{flex:1;min-width:140px;padding:8px 10px;border:1px solid var(--line);
-    border-radius:8px;background:var(--bg);color:var(--ink);font-size:13px;}
-  .musicx{border:none;background:transparent;color:var(--ink-mute);font-size:19px;cursor:pointer;line-height:1;padding:0 2px;}
-  .musicnote{font-size:11px;color:var(--ink-mute);margin-top:6px;line-height:1.4;}
-  .musicnote code{background:var(--bg);padding:1px 5px;border-radius:4px;font-size:10.5px;word-break:break-all;}
-  .spotifylink{color:var(--accent);}
-  .spotifylist{max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:2px;margin-top:6px;}
-  .spotifyitem{display:flex;align-items:center;gap:8px;padding:7px 4px;border-radius:8px;cursor:pointer;
-    font-size:13px;color:var(--ink);}
-  .spotifyitem:hover{background:var(--accent-soft);}
-  .spotifyitem img{width:32px;height:32px;border-radius:4px;object-fit:cover;flex-shrink:0;background:var(--line);}
   .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1.1rem 1.1rem 1.2rem;}
   .card + .card{margin-top:.9rem;}
   .exlist{list-style:none;margin:0;padding:0;}
@@ -111,8 +96,6 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="musiccard" id="musicCard"></div>
-
   <div id="sessionCard"></div>
 </div>
 
@@ -479,7 +462,7 @@ document.addEventListener('click', function(e){
 var soundOn = true;
 
 // Safari (iOS 17+): los sonidos de la web son avisos cortos que suenan por encima de la música
-// y la bajan un momento, en vez de cortar Spotify.
+// que tengas puesta en otra app y la bajan un momento, en vez de cortarla.
 try{ if(navigator.audioSession) navigator.audioSession.type = 'transient'; }catch(e){}
 
 var audioCtx = null;
@@ -546,7 +529,6 @@ function makeUtterance(text){
   u.rate = 1.1;
   u.pitch = 0.92;
   u.volume = 1;
-  u.onend = u.onerror = onSpeechEnd;
   return u;
 }
 // fresh: descarta las frases pendientes para que la voz no vaya por detrás de la pantalla.
@@ -555,430 +537,17 @@ function speak(text, fresh){
   try{
     var synth = window.speechSynthesis;
     if(!synth) return;
-    // Si hay que bajar la música, se le da un momento a Spotify antes de empezar a hablar.
-    var delay = duckMusic() ? 350 : 0;
     if(fresh && (synth.speaking || synth.pending)){
       synth.cancel();
       // Hablar justo después de cancel() a veces se pierde: se deja un respiro.
-      delay = Math.max(delay, 80);
+      setTimeout(function(){ synth.speak(makeUtterance(text)); }, 80);
+    } else {
+      synth.speak(makeUtterance(text));
     }
-    if(delay) setTimeout(function(){ synth.speak(makeUtterance(text)); }, delay);
-    else synth.speak(makeUtterance(text));
-  }catch(e){}
-}
-// En iOS la voz solo funciona si la primera frase se lanza dentro del toque del usuario.
-function unlockSpeech(){
-  try{
-    if(!window.speechSynthesis) return;
-    var u = new SpeechSynthesisUtterance(' ');
-    u.volume = 0;
-    window.speechSynthesis.speak(u);
   }catch(e){}
 }
 function stopSpeech(){
   try{ if(window.speechSynthesis) window.speechSynthesis.cancel(); }catch(e){}
-}
-function isSpeaking(){
-  try{ return !!(window.speechSynthesis && (window.speechSynthesis.speaking || window.speechSynthesis.pending)); }catch(e){ return false; }
-}
-// Al terminar de hablar se sube otra vez la música y, si la voz la hubiera cortado, se vuelve a poner.
-var speechEndTimer = null;
-function onSpeechEnd(){
-  if(speechEndTimer) clearTimeout(speechEndTimer);
-  speechEndTimer = setTimeout(function(){
-    if(isSpeaking()) return;
-    unduckMusic();
-    ensureMusicPlaying();
-  }, 700);
-}
-
-// Bajar el volumen de Spotify mientras habla la app. Solo funciona en dispositivos que dejan
-// cambiar el volumen desde fuera (ordenador, altavoces, Android); en iPhone Spotify no lo
-// permite y de eso se encarga el sistema (audioSession 'transient').
-var duck = { supported:false, saved:null, active:false, safety:null };
-var DUCK_FACTOR = 0.3;
-function noteSpotifyDevice(dev){
-  if(!dev) return;
-  duck.supported = !!dev.supports_volume;
-  if(!duck.active && typeof dev.volume_percent==='number' && dev.volume_percent>0) duck.saved = dev.volume_percent;
-}
-function setSpotifyVolume(v){
-  var path = '/me/player/volume?volume_percent='+v + (spotifyDeviceId ? ('&device_id='+encodeURIComponent(spotifyDeviceId)) : '');
-  return spotifyApi('PUT', path).then(function(r){
-    if(r && r.status===403) duck.supported = false;
-  }).catch(function(){});
-}
-function duckMusic(){
-  if(musicMode!=='active' || !musicWanted || !duck.supported || duck.saved===null) return false;
-  if(duck.safety) clearTimeout(duck.safety);
-  duck.safety = setTimeout(duckSafetyCheck, 10000);
-  if(duck.active) return false;
-  duck.active = true;
-  setSpotifyVolume(Math.max(1, Math.round(duck.saved*DUCK_FACTOR)));
-  return true;
-}
-// Por si el navegador no avisa de que la voz ha terminado: la música no se queda baja.
-function duckSafetyCheck(){
-  if(isSpeaking()){ duck.safety = setTimeout(duckSafetyCheck, 2000); return; }
-  unduckMusic();
-}
-function unduckMusic(){
-  if(duck.safety){ clearTimeout(duck.safety); duck.safety = null; }
-  if(!duck.active) return;
-  duck.active = false;
-  if(duck.saved!==null) setSpotifyVolume(duck.saved);
-}
-
-var musicMode = 'none'; // 'none' | 'config' | 'active'
-var SPOTIFY_SCOPES = 'user-modify-playback-state user-read-playback-state';
-var FIXED_SPOTIFY_PLAYLIST_URI = 'spotify:playlist:1h3UACACM9GM9ju7ifeQpf';
-var spotifyActiveName = '';
-var spotifyActiveUri = FIXED_SPOTIFY_PLAYLIST_URI;
-try{ spotifyActiveName = localStorage.getItem('core_spotify_active_name') || ''; }catch(e){}
-
-function escapeAttr(s){
-  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-}
-
-var DEFAULT_SPOTIFY_CLIENT_ID = '388494b19a5b475383fe5a4d1c7dd1d8';
-
-function getRedirectUri(){
-  return window.location.origin + window.location.pathname;
-}
-function getSpotifyClientId(){
-  try{ return localStorage.getItem('core_spotify_client_id') || DEFAULT_SPOTIFY_CLIENT_ID; }catch(e){ return DEFAULT_SPOTIFY_CLIENT_ID; }
-}
-function setSpotifyClientId(id){
-  try{ localStorage.setItem('core_spotify_client_id', id); }catch(e){}
-}
-function getSpotifyTokenData(){
-  try{
-    return {
-      access: localStorage.getItem('core_spotify_access_token') || '',
-      refresh: localStorage.getItem('core_spotify_refresh_token') || '',
-      expiresAt: Number(localStorage.getItem('core_spotify_expires_at') || 0)
-    };
-  }catch(e){ return { access:'', refresh:'', expiresAt:0 }; }
-}
-function saveSpotifyTokens(data){
-  try{
-    if(data.access_token) localStorage.setItem('core_spotify_access_token', data.access_token);
-    if(data.refresh_token) localStorage.setItem('core_spotify_refresh_token', data.refresh_token);
-    if(data.expires_in) localStorage.setItem('core_spotify_expires_at', String(Date.now() + data.expires_in*1000));
-  }catch(e){}
-}
-function spotifyIsConnected(){
-  var t = getSpotifyTokenData();
-  return !!(t.access || t.refresh);
-}
-function spotifyDisconnect(){
-  try{
-    localStorage.removeItem('core_spotify_access_token');
-    localStorage.removeItem('core_spotify_refresh_token');
-    localStorage.removeItem('core_spotify_expires_at');
-    localStorage.removeItem('core_spotify_active_name');
-  }catch(e){}
-  spotifyActiveName = '';
-  musicMode = 'none';
-  renderMusicCard();
-}
-
-function b64url(buffer){
-  var bytes = new Uint8Array(buffer), str = '';
-  for(var i=0;i<bytes.length;i++) str += String.fromCharCode(bytes[i]);
-  return btoa(str).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-}
-function randomVerifier(){
-  var arr = new Uint8Array(64);
-  crypto.getRandomValues(arr);
-  return b64url(arr.buffer);
-}
-function sha256(str){
-  return crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-}
-
-function spotifyConnect(){
-  var clientId = getSpotifyClientId();
-  if(!clientId) return;
-  var verifier = randomVerifier();
-  try{ sessionStorage.setItem('core_spotify_verifier', verifier); }catch(e){}
-  sha256(verifier).then(function(hash){
-    var challenge = b64url(hash);
-    var params = new URLSearchParams({
-      client_id: clientId,
-      response_type: 'code',
-      redirect_uri: getRedirectUri(),
-      code_challenge_method: 'S256',
-      code_challenge: challenge,
-      scope: SPOTIFY_SCOPES,
-      show_dialog: 'true'
-    });
-    window.location.href = 'https://accounts.spotify.com/authorize?' + params.toString();
-  });
-}
-
-function handleSpotifyRedirect(){
-  var params = new URLSearchParams(window.location.search);
-  var code = params.get('code');
-  if(!code) return;
-  var verifier = null;
-  try{ verifier = sessionStorage.getItem('core_spotify_verifier'); }catch(e){}
-  var clientId = getSpotifyClientId();
-  window.history.replaceState({}, document.title, getRedirectUri());
-  if(!verifier || !clientId) return;
-  var body = new URLSearchParams({
-    client_id: clientId, grant_type:'authorization_code', code: code,
-    redirect_uri: getRedirectUri(), code_verifier: verifier
-  });
-  fetch('https://accounts.spotify.com/api/token', {
-    method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body: body.toString()
-  }).then(function(r){ return r.json(); }).then(function(data){
-    if(data.access_token){
-      saveSpotifyTokens(data);
-      activateFixedPlaylist();
-    }
-  }).catch(function(){});
-}
-
-// Spotify invalida el refresh token al usarlo: dos renovaciones a la vez harían fallar una
-// de las peticiones (por ejemplo, la pausa). Se comparte una única renovación en curso.
-var spotifyRefreshInFlight = null;
-function refreshSpotifyToken(){
-  if(spotifyRefreshInFlight) return spotifyRefreshInFlight;
-  var t = getSpotifyTokenData();
-  var clientId = getSpotifyClientId();
-  if(!t.refresh || !clientId) return Promise.resolve('');
-  var body = new URLSearchParams({ client_id: clientId, grant_type:'refresh_token', refresh_token: t.refresh });
-  spotifyRefreshInFlight = fetch('https://accounts.spotify.com/api/token', {
-    method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body: body.toString()
-  }).then(function(r){ return r.json(); }).then(function(data){
-    if(data.access_token){ saveSpotifyTokens(data); return data.access_token; }
-    return '';
-  }).catch(function(){ return ''; }).then(function(token){
-    spotifyRefreshInFlight = null;
-    return token;
-  });
-  return spotifyRefreshInFlight;
-}
-
-function getSpotifyAccessToken(){
-  var t = getSpotifyTokenData();
-  if(t.access && Date.now() < t.expiresAt - 5000) return Promise.resolve(t.access);
-  return refreshSpotifyToken();
-}
-
-function spotifyApi(method, path, body){
-  return getSpotifyAccessToken().then(function(token){
-    if(!token) throw new Error('no_token');
-    return fetch('https://api.spotify.com/v1'+path, {
-      method: method,
-      headers: { Authorization:'Bearer '+token, 'Content-Type':'application/json' },
-      body: body ? JSON.stringify(body) : undefined
-    });
-  });
-}
-
-function fetchSpotifyPlaylistName(){
-  var id = FIXED_SPOTIFY_PLAYLIST_URI.split(':').pop();
-  return spotifyApi('GET','/playlists/'+id+'?fields=name').then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(data){ return (data && data.name) || ''; }).catch(function(){ return ''; });
-}
-
-function activateFixedPlaylist(){
-  musicMode = 'active';
-  renderMusicCard();
-  spotifyPlayContext(FIXED_SPOTIFY_PLAYLIST_URI).then(reportSpotifyPlaybackResult).catch(function(){});
-  if(!spotifyActiveName){
-    fetchSpotifyPlaylistName().then(function(name){
-      if(!name) return;
-      spotifyActiveName = name;
-      try{ localStorage.setItem('core_spotify_active_name', name); }catch(e){}
-      if(musicMode==='active') renderMusicCard();
-    });
-  }
-}
-
-var spotifyDeviceId = '';
-
-function spotifyGetDevices(){
-  return spotifyApi('GET','/me/player/devices').then(function(r){
-    if(!r.ok){
-      return r.json().catch(function(){ return {}; }).then(function(body){
-        return { error: r.status, message: (body.error && body.error.message) || '', devices: [] };
-      });
-    }
-    return r.json().then(function(data){ return { error:0, message:'', devices: (data && data.devices) || [] }; });
-  }).catch(function(){ return { error:-1, message:'', devices: [] }; });
-}
-function pickSpotifyDeviceId(devices){
-  if(!devices.length) return '';
-  var active = devices.filter(function(d){ return d.is_active; })[0];
-  if(active) return active.id;
-  var phone = devices.filter(function(d){ return d.type==='Smartphone'; })[0];
-  if(phone) return phone.id;
-  return devices[0].id;
-}
-
-// stillWanted (opcional): si devuelve false antes del play, no se llega a poner la música.
-function spotifyPlayContext(uri, stillWanted){
-  return spotifyGetDevices().then(function(result){
-    if(result.error===401 || result.error===403){
-      return { status: result.error, ok:false, _msg: result.message, _stage:'devices' };
-    }
-    var deviceId = pickSpotifyDeviceId(result.devices);
-    spotifyDeviceId = deviceId;
-    noteSpotifyDevice(result.devices.filter(function(d){ return d.id===deviceId; })[0]);
-    if(!deviceId) return { status:404, ok:false, _stage:'nodevice' };
-    return spotifyApi('PUT','/me/player/shuffle?state=true&device_id='+encodeURIComponent(deviceId)).catch(function(){}).then(function(){
-      if(stillWanted && !stillWanted()) return null;
-      return spotifyApi('PUT','/me/player/play?device_id='+encodeURIComponent(deviceId), { context_uri: uri });
-    });
-  });
-}
-function spotifyResume(){
-  var path = '/me/player/play' + (spotifyDeviceId ? ('?device_id='+encodeURIComponent(spotifyDeviceId)) : '');
-  return spotifyApi('PUT', path).catch(function(){});
-}
-function spotifyNext(){
-  var path = '/me/player/next' + (spotifyDeviceId ? ('?device_id='+encodeURIComponent(spotifyDeviceId)) : '');
-  return spotifyApi('POST', path).then(reportSpotifyPlaybackResult)
-    .catch(function(){ setSpotifyRunnerNote('🎵 No se pudo pasar de canción.'); });
-}
-
-function renderMusicCard(){
-  var el = document.getElementById('musicCard');
-  if(!el) return;
-  var clientId = getSpotifyClientId();
-
-  if(musicMode==='config'){
-    el.innerHTML =
-      '<div class="musicrow">'+
-        '<input type="text" id="spotifyClientIdInput" placeholder="Client ID de Spotify" value="'+escapeAttr(clientId)+'">'+
-        '<button class="btn btn-small btn-primary" id="spotifyClientIdSave" type="button">Guardar</button>'+
-        '<button class="musicx" id="spotifyConfigCancel" type="button" aria-label="Cancelar">&times;</button>'+
-      '</div>'+
-      '<p class="musicnote">Créala gratis en <a class="spotifylink" href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>. '+
-      'Como "Redirect URI" de la app pon exactamente: <code>'+escapeAttr(getRedirectUri())+'</code> '+
-      '<button class="btn btn-small btn-secondary" id="spotifyCopyUri" type="button">Copiar</button></p>';
-    document.getElementById('spotifyClientIdSave').addEventListener('click', function(){
-      var val = document.getElementById('spotifyClientIdInput').value.trim();
-      if(!val) return;
-      setSpotifyClientId(val);
-      musicMode = 'none';
-      renderMusicCard();
-    });
-    document.getElementById('spotifyCopyUri').addEventListener('click', function(){
-      var copyBtn = document.getElementById('spotifyCopyUri');
-      var done = function(){ copyBtn.textContent = 'Copiado'; setTimeout(function(){ copyBtn.textContent = 'Copiar'; }, 1500); };
-      if(navigator.clipboard && navigator.clipboard.writeText){
-        navigator.clipboard.writeText(getRedirectUri()).then(done).catch(function(){});
-      }
-    });
-    document.getElementById('spotifyConfigCancel').addEventListener('click', function(){ musicMode='none'; renderMusicCard(); });
-
-  } else if(musicMode==='active'){
-    el.innerHTML =
-      '<div class="musicrow">'+
-        '<span class="musiclabel">🎵 '+escapeAttr(spotifyActiveName || 'Playlist conectada')+'</span>'+
-        '<button class="btn btn-small btn-secondary" id="spotifyNextBtn" type="button">⏭ Siguiente</button>'+
-        '<button class="musicx" id="musicRemove" type="button" aria-label="Desconectar Spotify">&times;</button>'+
-      '</div>'+
-      '<p class="musicnote" id="spotifyDeviceNote"></p>';
-    document.getElementById('spotifyNextBtn').addEventListener('click', spotifyNext);
-    document.getElementById('musicRemove').addEventListener('click', spotifyDisconnect);
-
-  } else {
-    el.innerHTML =
-      '<div class="musicrow">'+
-        '<span class="musiclabel">🎵 Música de fondo (opcional)</span>'+
-        '<button class="btn btn-small btn-secondary" id="spotifyMainBtn" type="button">Conectar Spotify</button>'+
-      '</div>';
-    document.getElementById('spotifyMainBtn').addEventListener('click', function(){
-      if(clientId) spotifyConnect();
-      else { musicMode='config'; renderMusicCard(); }
-    });
-  }
-}
-
-function initMusicMode(){
-  if(!spotifyIsConnected()){ musicMode = 'none'; return; }
-  musicMode = 'active';
-  if(!spotifyActiveName){
-    fetchSpotifyPlaylistName().then(function(name){
-      if(!name) return;
-      spotifyActiveName = name;
-      try{ localStorage.setItem('core_spotify_active_name', name); }catch(e){}
-      if(musicMode==='active') renderMusicCard();
-    });
-  }
-}
-
-function setSpotifyRunnerNote(msg){
-  ['spotifyDeviceNote','spotifyRunnerNote'].forEach(function(id){
-    var el = document.getElementById(id);
-    if(el) el.textContent = msg || '';
-  });
-}
-
-function reportSpotifyPlaybackResult(r){
-  if(!r){ setSpotifyRunnerNote(''); return; }
-  if(r.status===404 && r._stage==='nodevice'){
-    setSpotifyRunnerNote('🎵 No aparece tu móvil como dispositivo de Spotify. Abre la app, dale a reproducir algo un segundo (para que se active) y vuelve a pulsar "Empezar entrenamiento".');
-  } else if(r.status===401 || r.status===403){
-    var reason = r._stage==='devices'
-      ? 'Falta el permiso para leer tus dispositivos: '
-      : 'Sin permiso para controlar la reproducción (o falta Premium): ';
-    setSpotifyRunnerNote('🎵 '+reason+'ve al bloque de música, pulsa "×" y vuelve a "Conectar Spotify" (fíjate en que te enseñe otra vez la pantalla de permisos de Spotify).'+(r._msg ? ' ['+r._msg+']' : ''));
-  } else if(r.status===404){
-    setSpotifyRunnerNote('🎵 Spotify no encontró la reproducción (404).');
-  } else if(!r.ok){
-    setSpotifyRunnerNote('🎵 Spotify no pudo iniciar la música (código '+r.status+').');
-  } else {
-    setSpotifyRunnerNote('');
-  }
-}
-
-// La música no se para nunca desde la app: suena toda la rutina (también en pausa) y sigue
-// al terminar o salir. Mientras habla la app solo se baja el volumen.
-// musicWanted: la rutina está abierta y la música debería estar sonando.
-var musicWanted = false;
-var musicWatchHandle = null;
-var musicCheckBusy = false;
-
-function startMusic(){
-  if(musicMode!=='active' || !spotifyActiveUri) return Promise.resolve();
-  musicWanted = true;
-  return spotifyPlayContext(spotifyActiveUri, function(){ return musicWanted; }).then(function(r){
-    reportSpotifyPlaybackResult(r);
-  }).catch(function(){ setSpotifyRunnerNote('🎵 No se pudo conectar con Spotify.'); });
-}
-// Se deja de vigilar la música (sin pararla) y se devuelve el volumen si estaba bajado.
-function releaseMusic(){
-  unduckMusic();
-  musicWanted = false;
-  stopMusicWatch();
-}
-
-// Si algo ha cortado la música (la voz en iPhone, una notificación...), se vuelve a poner.
-function ensureMusicPlaying(){
-  if(musicMode!=='active' || !musicWanted || musicCheckBusy) return;
-  musicCheckBusy = true;
-  spotifyApi('GET','/me/player').then(function(r){
-    if(r.status===204) return null;
-    return r.ok ? r.json() : undefined;
-  }).then(function(state){
-    if(!musicWanted || state===undefined || (state && state.is_playing)) return;
-    if(state && state.device && state.device.id){ spotifyDeviceId = state.device.id; noteSpotifyDevice(state.device); }
-    return state ? spotifyResume() : startMusic();
-  }).catch(function(){}).then(function(){ musicCheckBusy = false; });
-}
-function startMusicWatch(){
-  stopMusicWatch();
-  if(musicMode==='active') musicWatchHandle = setInterval(ensureMusicPlaying, 20000);
-}
-function stopMusicWatch(){
-  if(musicWatchHandle) clearInterval(musicWatchHandle);
-  musicWatchHandle = null;
 }
 
 var runnerState = null;
@@ -1025,29 +594,13 @@ function launchRunner(queue, title){
   };
   document.getElementById('runner').classList.add('show');
   document.body.style.overflow='hidden';
-  // Ambos tienen que hacerse dentro del toque en "Empezar" para que iOS deje sonar.
+  // El audio y la primera frase tienen que lanzarse dentro del toque en "Empezar" para que iOS deje sonar.
   ensureAudio();
   stopSpeech();
   renderRunnerControls();
   renderRunnerStep(false);
-
-  var state = runnerState;
-  var begin = function(){
-    if(runnerState!==state || state.started) return;
-    state.started = true;
-    announceStep('Empieza '+title+'. ');
-    if(!state.running) resumeTimer();
-  };
-  if(musicMode==='active'){
-    // Spotify tarda un poco en sonar y, al arrancar, puede cortar la voz: se espera a que empiece.
-    // Como la primera frase ya no se dice en el toque, se desbloquea la voz con una frase muda.
-    unlockSpeech();
-    startMusic().then(function(){ setTimeout(begin, 800); });
-    setTimeout(begin, 3500);
-    startMusicWatch();
-  } else {
-    begin();
-  }
+  announceStep('Empieza '+title+'. ');
+  resumeTimer();
 }
 
 function currentStep(){ return runnerState.queue[runnerState.index]; }
@@ -1072,14 +625,9 @@ function renderRunnerStep(justEntered){
     (!isRest ? '<div class="runner-desc">'+(lib.brief||lib.cue)+'</div>' : '')+
     (isRepsWork ? '<button class="btn btn-primary runner-done-btn" id="runnerDoneBtn">✓ Serie hecha</button>' : '')+
     (nextLabel ? '<div class="runner-next">Siguiente: '+nextLabel+'</div>' : '<div class="runner-next">Última serie</div>')+
-    (musicMode==='active' ? '<div class="runner-desc" id="spotifyRunnerNote"></div>' : '')+
-    '<button class="runner-info" id="runnerInfoBtn">Ver ejercicio</button>'+
-    (musicMode==='active' ? '<button class="runner-info" id="spotifyRunnerNextBtn">⏭ Siguiente canción</button>' : '');
+    '<button class="runner-info" id="runnerInfoBtn">Ver ejercicio</button>';
 
   document.getElementById('runnerInfoBtn').addEventListener('click', function(){ openInfo(step.key); });
-  if(musicMode==='active'){
-    document.getElementById('spotifyRunnerNextBtn').addEventListener('click', spotifyNext);
-  }
   if(isRepsWork){
     document.getElementById('runnerDoneBtn').addEventListener('click', function(){ advanceStep(); });
   }
@@ -1219,9 +767,6 @@ function finishWorkout(){
   if(tickHandle) clearTimeout(tickHandle);
   beepFinish(); vibrate([120,80,120,80,200]);
   speak('Sesión completada. Buen trabajo.', true);
-  // La música sigue sonando, pero ya no se vuelve a forzar (el volumen se recupera al acabar la frase).
-  musicWanted = false;
-  stopMusicWatch();
   var body = document.getElementById('runnerBody');
   body.innerHTML =
     '<div class="donecard">'+
@@ -1238,16 +783,19 @@ function finishWorkout(){
 function exitRunner(){
   if(tickHandle) clearTimeout(tickHandle);
   stopSpeech();
-  releaseMusic();
   runnerState = null;
   document.getElementById('runner').classList.remove('show');
   document.body.style.overflow='';
 }
 
+// La app ya no usa Spotify: se borran las claves que guardaba la versión anterior.
+try{
+  ['core_spotify_access_token','core_spotify_refresh_token','core_spotify_expires_at',
+   'core_spotify_active_name','core_spotify_client_id'].forEach(function(k){ localStorage.removeItem(k); });
+  sessionStorage.removeItem('core_spotify_verifier');
+}catch(e){}
+
 renderSessionCard();
-handleSpotifyRedirect();
-initMusicMode();
-renderMusicCard();
 
 })();
 </script>
