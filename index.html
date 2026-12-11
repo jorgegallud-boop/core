@@ -386,6 +386,20 @@ var BLOCKS = [
   ]}
 ];
 
+// Botón "Serie": circuito corto que se repite por vueltas (una serie de cada ejercicio por vuelta).
+// sides: el ejercicio se hace con cada lado por separado (derecho y luego izquierdo).
+// roundRest: descanso al acabar cada vuelta.
+var SERIE = [
+  {phase:'Serie', roundRest:30, list:[
+    {key:'band_walk', sets:3, reps:10, rest:5},
+    {key:'glute_bridge_unilateral', sets:3, reps:8, rest:5},
+    {key:'pallof_band', sets:3, reps:10, rest:5},
+    {key:'pallof', sets:3, work:30, rest:5},
+    {key:'plank_front', sets:3, work:30, rest:5},
+    {key:'side_plank_foot', sets:3, work:30, rest:5, sides:true}
+  ], alt:[['band_walk','glute_bridge_unilateral','pallof_band','pallof','plank_front','side_plank_foot']]}
+];
+
 function fmtTime(sec){
   sec = Math.max(0, Math.round(sec));
   var m = Math.floor(sec/60), s = sec%60;
@@ -423,6 +437,13 @@ function renderSessionCard(){
       '</div>'+
       '<button class="btn btn-primary" id="startBtn">Empezar entrenamiento</button>'+
       '<ul class="exlist">'+rows+'</ul>'+
+    '</div>'+
+    '<div class="card">'+
+      '<button class="btn btn-primary" id="serieBtn">Serie</button>'+
+      '<ul class="exlist">'+
+        '<li class="exgroup">'+SERIE[0].list[0].sets+' vueltas · '+SERIE[0].roundRest+' s de descanso entre vueltas</li>'+
+        SERIE[0].list.map(function(ex){ return exRow(ex, true, true); }).join('')+
+      '</ul>'+
     '</div>';
 
   Array.prototype.forEach.call(el.querySelectorAll('[data-order]'), function(btn){
@@ -432,14 +453,21 @@ function renderSessionCard(){
       renderSessionCard();
     });
   });
-  document.getElementById('startBtn').addEventListener('click', function(){ startWorkout(BLOCKS, 'el entrenamiento'); });
+  document.getElementById('startBtn').addEventListener('click', function(){
+    launchRunner(buildQueue(BLOCKS, orderMode), 'empieza');
+  });
+  document.getElementById('serieBtn').addEventListener('click', function(){
+    launchRunner(buildQueue(SERIE, 'alterna'), 'empieza_serie');
+  });
 }
 
-function exRow(ex, inGroup){
+// perRound: muestra lo de una vuelta (sin el "3 x").
+function exRow(ex, inGroup, perRound){
   var lib = EXLIB[ex.key];
+  var sets = perRound ? '' : (ex.sets + ' x ');
   var meta = ex.work!==undefined
-    ? (ex.sets + ' x ' + ex.work + ' s')
-    : (ex.sets + ' x ' + ex.reps + ' reps' + (lib.unilateral ? '/lado' : ''));
+    ? (sets + ex.work + ' s' + (ex.sides ? '/lado' : ''))
+    : (sets + ex.reps + ' reps' + (lib.unilateral ? '/lado' : ''));
   return '<li'+(inGroup?' class="ingroup"':'')+'><span class="exname" data-key="'+ex.key+'">'+lib.name+'</span><span class="exmeta">'+meta+'</span></li>';
 }
 
@@ -561,7 +589,7 @@ function loadClip(id){
 }
 function preloadVoice(queue){
   if(!audioCtx) return;
-  var ids = ['empieza','fin','descanso','quedan_20','quedan_10'];
+  var ids = [runnerState.startClip,'fin','descanso','quedan_20','quedan_10','lado_derecho','lado_izquierdo'];
   queue.forEach(function(step){
     if(step.kind!=='work') return;
     ids.push('name_'+step.key, 'brief_'+step.key);
@@ -625,14 +653,21 @@ function buildQueue(blocks, mode){
     blockGroups(block, mode).forEach(function(group){
       var rounds = Math.max.apply(null, group.map(function(ex){ return ex.sets; }));
       for(var s=1; s<=rounds; s++){
-        group.forEach(function(ex){
-          if(s > ex.sets) return;
-          var step = {phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'work', unilateral:!!EXLIB[ex.key].unilateral};
-          if(ex.reps!==undefined){ step.mode='reps'; step.target=ex.reps; } else { step.mode='time'; step.duration=ex.work; }
-          queue.push(step);
-          if(ex.rest>0){
-            queue.push({phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'rest', mode:'time', duration:ex.rest});
-          }
+        var inRound = group.filter(function(ex){ return s <= ex.sets; });
+        inRound.forEach(function(ex, gi){
+          var sides = ex.sides ? ['derecho','izquierdo'] : [null];
+          sides.forEach(function(side, si){
+            var step = {phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'work', unilateral:!!EXLIB[ex.key].unilateral};
+            if(side){ step.side = side; step.unilateral = false; }
+            if(ex.reps!==undefined){ step.mode='reps'; step.target=ex.reps; } else { step.mode='time'; step.duration=ex.work; }
+            queue.push(step);
+            var rest = ex.rest;
+            var endOfRound = gi===inRound.length-1 && si===sides.length-1;
+            if(endOfRound && block.roundRest && s<rounds) rest = block.roundRest;
+            if(rest>0){
+              queue.push({phase:block.phase, key:ex.key, setIndex:s, totalSets:ex.sets, kind:'rest', mode:'time', duration:rest});
+            }
+          });
         });
       }
     });
@@ -643,19 +678,16 @@ function buildQueue(blocks, mode){
 
 function nextWorkLabel(queue, fromIdx){
   for(var i=fromIdx+1;i<queue.length;i++){
-    if(queue[i].kind==='work') return EXLIB[queue[i].key].name;
+    if(queue[i].kind==='work') return EXLIB[queue[i].key].name + (queue[i].side ? ' (lado '+queue[i].side+')' : '');
   }
   return null;
 }
 
-function startWorkout(blocks, title){
-  launchRunner(buildQueue(blocks, orderMode), title);
-}
-
-function launchRunner(queue, title){
+// startClip: grabación con la que arranca ('empieza' o 'empieza_serie').
+function launchRunner(queue, startClip){
   runnerState = {
     queue:queue, index:0, remainingMs: queue[0].mode==='time' ? queue[0].duration*1000 : 0,
-    endTime:null, running:false, title:title, announcedMarks:{}
+    endTime:null, running:false, startClip:startClip, announcedMarks:{}
   };
   document.getElementById('runner').classList.add('show');
   document.body.style.overflow='hidden';
@@ -677,7 +709,7 @@ function renderRunnerStep(justEntered){
   var body = document.getElementById('runnerBody');
   var isRest = step.kind==='rest';
   var isRepsWork = step.mode==='reps' && !isRest;
-  var nextLabel = isRest ? (EXLIB[runnerState.queue[runnerState.index+1] ? runnerState.queue[runnerState.index+1].key : step.key].name) : nextWorkLabel(runnerState.queue, runnerState.index);
+  var nextLabel = nextWorkLabel(runnerState.queue, runnerState.index);
 
   var metricHtml = isRepsWork
     ? '<div class="runner-time" id="runnerTime">'+step.target+'</div><div class="runner-reps-label">reps'+(step.unilateral?' por lado':'')+'</div>'
@@ -686,7 +718,8 @@ function renderRunnerStep(justEntered){
   body.innerHTML =
     '<div class="runner-phase">'+step.phase+'</div>'+
     '<div class="runner-name'+(isRest?' rest':'')+'" id="runnerName">'+(isRest ? 'Descanso' : lib.name)+'</div>'+
-    '<div class="runner-set">Serie '+step.setIndex+' de '+step.totalSets+(step.unilateral && step.kind==='work' ? ' · ambos lados' : '')+'</div>'+
+    '<div class="runner-set">Serie '+step.setIndex+' de '+step.totalSets+
+      (step.kind==='work' ? (step.side ? ' · lado '+step.side : (step.unilateral ? ' · ambos lados' : '')) : '')+'</div>'+
     metricHtml+
     (!isRest ? '<div class="runner-desc">'+(lib.brief||lib.cue)+'</div>' : '')+
     (isRepsWork ? '<button class="btn btn-primary runner-done-btn" id="runnerDoneBtn">✓ Serie hecha</button>' : '')+
@@ -707,14 +740,20 @@ function renderRunnerStep(justEntered){
 function announceStep(withStart){
   var step = currentStep();
   var lib = EXLIB[step.key];
-  var ids = withStart ? ['empieza'] : [];
-  var text = withStart ? 'Empieza el entrenamiento. ' : '';
+  var ids = withStart ? [runnerState.startClip] : [];
+  var text = withStart ? (runnerState.startClip==='empieza_serie' ? 'Empieza la serie. ' : 'Empieza el entrenamiento. ') : '';
   if(step.kind!=='rest'){
     beepWorkStart(); vibrate([120]);
-    if(step.setIndex>1){ ids.push('serie_'+step.setIndex); text += 'Serie '+step.setIndex+'. '; }
-    ids.push('name_'+step.key); text += lib.name+'.';
-    if(step.mode==='reps'){ ids.push(repsClipId(step)); text += ' '+step.target+' repeticiones'+(step.unilateral?' por lado':'')+'.'; }
-    if(step.setIndex===1){ ids.push('brief_'+step.key); text += ' '+(lib.brief||lib.cue); }
+    if(step.side==='izquierdo'){
+      // Segundo lado del mismo ejercicio: basta con decir el cambio.
+      ids.push('lado_izquierdo'); text += 'Lado izquierdo.';
+    } else {
+      if(step.setIndex>1){ ids.push('serie_'+step.setIndex); text += 'Serie '+step.setIndex+'. '; }
+      ids.push('name_'+step.key); text += lib.name+'.';
+      if(step.side){ ids.push('lado_derecho'); text += ' Lado derecho.'; }
+      if(step.mode==='reps'){ ids.push(repsClipId(step)); text += ' '+step.target+' repeticiones'+(step.unilateral?' por lado':'')+'.'; }
+      if(step.setIndex===1){ ids.push('brief_'+step.key); text += ' '+(lib.brief||lib.cue); }
+    }
   } else {
     beepRestStart(); vibrate([60]);
     ids.push('descanso'); text += 'Descanso.';

@@ -1,5 +1,8 @@
 empieza|Empieza el entrenamiento.
 fin|Sesión completada. Buen trabajo.
+empieza_serie|Empieza la serie.
+lado_derecho|Lado derecho.
+lado_izquierdo|Lado izquierdo.
 descanso|Descanso.
 quedan_20|Quedan 20 segundos.
 quedan_10|Quedan 10 segundos.
