@@ -66,6 +66,11 @@
   .sheet svg{width:100%;max-width:260px;height:150px;color:var(--accent);display:block;margin:0 auto .8rem;}
   .sheet ol{margin:0 0 .8rem;padding-left:1.15rem;font-size:14px;line-height:1.55;}
   .sheet .cue{font-size:13px;font-style:italic;color:var(--ink-soft);border-left:3px solid var(--accent);padding-left:.6rem;}
+  .infotimer{text-align:center;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:.7rem .7rem .8rem;margin:0 0 .9rem;}
+  .it-label{font-size:13px;font-weight:600;color:var(--accent);}
+  .it-label.prep{color:var(--rest);}
+  .it-time{font-size:48px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.1;margin:.15rem 0 .55rem;}
+  .it-btns{display:flex;gap:8px;justify-content:center;}
   .runner{position:fixed;inset:0;background:var(--bg);z-index:50;display:none;flex-direction:column;}
   .runner.show{display:flex;}
   .runner-top{padding:.7rem 1rem 0;}
@@ -103,6 +108,7 @@
   <div class="sheet">
     <button class="close" id="infoClose" aria-label="Cerrar">&times;</button>
     <h2 id="infoTitle"></h2>
+    <div class="infotimer" id="infoTimer" style="display:none"></div>
     <div id="infoSvg"></div>
     <ol id="infoSteps"></ol>
     <div class="cue" id="infoCue"></div>
@@ -468,10 +474,14 @@ function exRow(ex, inGroup, perRound){
   var meta = ex.work!==undefined
     ? (sets + ex.work + ' s' + (ex.sides ? '/lado' : ''))
     : (sets + ex.reps + ' reps' + (lib.unilateral ? '/lado' : ''));
-  return '<li'+(inGroup?' class="ingroup"':'')+'><span class="exname" data-key="'+ex.key+'">'+lib.name+'</span><span class="exmeta">'+meta+'</span></li>';
+  // Toda la fila abre la ficha; si el ejercicio es por tiempo, lleva su duración para el cronómetro.
+  var timeAttrs = ex.work!==undefined ? (' data-work="'+ex.work+'"'+(ex.sides ? ' data-sides="1"' : '')) : '';
+  return '<li'+(inGroup?' class="ingroup"':'')+' data-key="'+ex.key+'"'+timeAttrs+' style="cursor:pointer">'+
+    '<span class="exname">'+lib.name+'</span><span class="exmeta">'+meta+'</span></li>';
 }
 
-function openInfo(key){
+// work (segundos) y sides: si vienen, la ficha arranca un cronómetro con esa duración.
+function openInfo(key, work, sides){
   var lib = EXLIB[key];
   if(!lib) return;
   document.getElementById('infoTitle').textContent = lib.name;
@@ -479,13 +489,114 @@ function openInfo(key){
   document.getElementById('infoSteps').innerHTML = lib.steps.map(function(s){ return '<li>'+s+'</li>'; }).join('');
   document.getElementById('infoCue').textContent = lib.cue;
   document.getElementById('infoOverlay').classList.add('show');
+  stopInfoTimer();
+  var box = document.getElementById('infoTimer');
+  if(work){ box.style.display = ''; startInfoTimer(work, sides); }
+  else { box.style.display = 'none'; box.innerHTML = ''; }
 }
-document.getElementById('infoClose').addEventListener('click', function(){ document.getElementById('infoOverlay').classList.remove('show'); });
-document.getElementById('infoOverlay').addEventListener('click', function(e){ if(e.target.id==='infoOverlay') e.currentTarget.classList.remove('show'); });
+function closeInfo(){
+  stopInfoTimer();
+  document.getElementById('infoOverlay').classList.remove('show');
+}
+document.getElementById('infoClose').addEventListener('click', closeInfo);
+document.getElementById('infoOverlay').addEventListener('click', function(e){ if(e.target.id==='infoOverlay') closeInfo(); });
 document.addEventListener('click', function(e){
   var t = e.target.closest('[data-key]');
-  if(t){ openInfo(t.getAttribute('data-key')); }
+  if(t){ openInfo(t.getAttribute('data-key'), Number(t.getAttribute('data-work')) || 0, t.getAttribute('data-sides')==='1'); }
 });
+
+// Cronómetro de la ficha: 5 s para colocarse y luego el tiempo del ejercicio
+// (con "sides", lado derecho, 5 s para cambiar y lado izquierdo).
+var infoTimer = null;
+function startInfoTimer(work, sides){
+  ensureAudio();
+  var phases = [{label:'Prepárate', dur:5, prep:true}];
+  if(sides){
+    phases.push({label:'Lado derecho', dur:work, clip:'lado_derecho'},
+                {label:'Cambia de lado', dur:5, prep:true},
+                {label:'Lado izquierdo', dur:work, clip:'lado_izquierdo'});
+  } else {
+    phases.push({label:'En marcha', dur:work});
+  }
+  infoTimer = { work:work, sides:sides, phases:phases, idx:0, running:true, handle:null };
+  var box = document.getElementById('infoTimer');
+  box.innerHTML =
+    '<div class="it-label" id="itLabel"></div>'+
+    '<div class="it-time" id="itTime"></div>'+
+    '<div class="it-btns">'+
+      '<button class="btn btn-secondary btn-small" id="itPause" type="button">Pausa</button>'+
+      '<button class="btn btn-secondary btn-small" id="itRestart" type="button">Reiniciar</button>'+
+    '</div>';
+  document.getElementById('itPause').addEventListener('click', toggleInfoTimer);
+  document.getElementById('itRestart').addEventListener('click', function(){ stopInfoTimer(); startInfoTimer(work, sides); });
+  enterInfoPhase(0);
+}
+function enterInfoPhase(i){
+  var t = infoTimer, p = t.phases[i];
+  t.idx = i; t.remainingMs = p.dur*1000; t.endTime = Date.now() + t.remainingMs; t.lastBeepSec = null; t.marks = {};
+  var label = document.getElementById('itLabel');
+  label.textContent = p.label;
+  label.className = 'it-label' + (p.prep ? ' prep' : '');
+  if(!p.prep){
+    beepWorkStart(); vibrate([120]);
+    if(p.clip) say([p.clip], p.label+'.', true, 0.35);
+  }
+  infoTick();
+}
+function infoTick(){
+  var t = infoTimer;
+  if(!t || !t.running) return;
+  var p = t.phases[t.idx];
+  var rem = t.endTime - Date.now();
+  if(rem <= 0){
+    if(t.idx < t.phases.length-1) enterInfoPhase(t.idx+1);
+    else finishInfoTimer();
+    return;
+  }
+  t.remainingMs = rem;
+  var sec = rem/1000;
+  document.getElementById('itTime').textContent = fmtTime(sec);
+  if(!p.prep){
+    timeAnnouncementMarks(p.dur).forEach(function(mark){
+      if(!t.marks[mark] && sec <= mark){ t.marks[mark] = true; say(['quedan_'+mark], 'Quedan '+mark+' segundos.', false); }
+    });
+  }
+  var whole = Math.ceil(sec);
+  if(whole <= 3 && t.lastBeepSec !== whole){ t.lastBeepSec = whole; beepTick(); }
+  t.handle = setTimeout(infoTick, 250);
+}
+function finishInfoTimer(){
+  var t = infoTimer;
+  t.running = false;
+  beepFinish(); vibrate([120,80,200]);
+  document.getElementById('itLabel').textContent = 'Hecho';
+  document.getElementById('itLabel').className = 'it-label';
+  document.getElementById('itTime').textContent = fmtTime(0);
+  document.getElementById('itPause').style.display = 'none';
+}
+function toggleInfoTimer(){
+  var t = infoTimer;
+  if(!t) return;
+  var btn = document.getElementById('itPause');
+  if(t.running){
+    t.running = false;
+    t.remainingMs = Math.max(0, t.endTime - Date.now());
+    clearTimeout(t.handle);
+    stopVoice();
+    btn.textContent = 'Seguir';
+  } else {
+    t.running = true;
+    t.endTime = Date.now() + t.remainingMs;
+    btn.textContent = 'Pausa';
+    infoTick();
+  }
+}
+function stopInfoTimer(){
+  if(!infoTimer) return;
+  clearTimeout(infoTimer.handle);
+  infoTimer = null;
+  stopVoice();
+}
 
 var soundOn = true;
 
